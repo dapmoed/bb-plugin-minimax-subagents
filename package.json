@@ -22,7 +22,7 @@
   },
   "bbMarketplace": {},
   "scripts": {
-    "test": "node --test tests/"
+    "test": "node --test \"tests/*.test.ts\""
   },
   "dependencies": {
     "@radix-ui/react-checkbox": "^1.4.1",
