@@ -404,3 +404,51 @@ test("missing logs are reported as unavailable", async () => {
     rmSync(empty, { recursive: true, force: true });
   }
 });
+
+test("JSONL caches and cursors stay inside the selected data directory", async () => {
+  const first = makeFixture();
+  const second = makeFixture();
+  const log = (dataDir: string, fileName: string) => {
+    const dir = join(dataDir, "v2", "sessions", "child");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ sessionId: CHILD }));
+    const file = join(dir, "messages.jsonl");
+    writeFileSync(file, message("same-id", fileName));
+    return file;
+  };
+  function message(id: string, fileName: string) {
+    return JSON.stringify({
+      message_id: id,
+      message: { role: "assistant", content: [
+        { type: "toolCall", name: "read", arguments: { path: fileName } },
+      ] },
+    }) + "\n";
+  }
+  const read = async (dataDir: string) => {
+    const result = await readSubagents({
+      parentSessionId: PARENT,
+      cursors: {},
+      maxActions: 5,
+      maxTasks: 10,
+      dataDir,
+      nowMs: NOW,
+    });
+    assert.equal(result.reason, "ok");
+    return result.tasks.find((task) => task.taskId === "bg_ours")?.actions.map((action) => action.summary);
+  };
+  try {
+    const firstLog = log(first.dataDir, "first.ts");
+    log(second.dataDir, "second.ts");
+    assert.deepEqual(await read(first.dataDir), ["read: first.ts"]);
+    appendFileSync(firstLog, message("first-extra", "first-extra.ts"));
+
+    // Identical session, task, and message IDs in distinct local stores must
+    // neither reuse the first store's cached path nor share deduplication.
+    assert.deepEqual(await read(second.dataDir), ["read: second.ts"]);
+    assert.deepEqual(await read(first.dataDir), ["read: first-extra.ts"]);
+    assert.deepEqual(await read(second.dataDir), []);
+  } finally {
+    first.cleanup();
+    second.cleanup();
+  }
+});

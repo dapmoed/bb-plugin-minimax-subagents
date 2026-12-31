@@ -11,7 +11,7 @@
 // without activity: the panel must never show another thread's work.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { Action, HostTask } from "../contract.ts";
 import { BoundedIdSet, tailJsonl, type TailState } from "./jsonl-tail.ts";
 import {
@@ -193,7 +193,8 @@ export function actionsFromJsonlLine(line: string, atMs: number): { id: string; 
 
 function findSessionDir(dataDir: string, sessionId: string): string | null {
   const nowMs = Date.now();
-  const cached = sessionDirCache.get(sessionId);
+  const cacheKey = (id: string) => JSON.stringify([dataDir, id]);
+  const cached = sessionDirCache.get(cacheKey(sessionId));
   if (cached !== undefined && nowMs - cached.atMs < SESSION_DIR_TTL_MS) return cached.dir;
 
   const root = join(dataDir, "v2", "sessions");
@@ -210,7 +211,7 @@ function findSessionDir(dataDir: string, sessionId: string): string | null {
       const manifest = parseJsonObject(readFileSync(manifestPath, "utf8"));
       const id = manifest?.sessionId;
       if (typeof id === "string") {
-        sessionDirCache.set(id, { dir: current.dir, atMs: nowMs });
+        sessionDirCache.set(cacheKey(id), { dir: current.dir, atMs: nowMs });
         if (id === sessionId) found = current.dir;
       }
       continue;
@@ -243,7 +244,7 @@ function readJsonlActions(
   const file = join(dir, "messages.jsonl");
   if (!existsSync(file)) return { actions: [], atMs: null };
 
-  const key = `${parentSessionId}\u0000${taskId}`;
+  const key = JSON.stringify([dataDir, parentSessionId, taskId, childSessionId]);
   const state = jsonlState.get(key) ?? { tail: null, seen: new BoundedIdSet() };
   let result;
   try {
@@ -267,7 +268,7 @@ function readJsonlActions(
 
 export async function readSubagents(options: ReadOptions): Promise<ReadResult> {
   const nowMs = options.nowMs ?? Date.now();
-  const dataDir = options.dataDir ?? join(homedir(), ".minimax");
+  const dataDir = resolve(options.dataDir ?? join(homedir(), ".minimax"));
   const empty = (reason: ReadReason): ReadResult => ({
     available: false,
     reason,
